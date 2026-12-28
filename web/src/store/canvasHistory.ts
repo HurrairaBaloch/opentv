@@ -51,7 +51,12 @@ function restorePadding(before: CanvasGroup['padding'], written: CanvasGroup['pa
   for (const side of sides) {
     if (saved[side] === base[side]) next[side] = prev[side];
   }
-  return !before && sides.every(side => next[side] === defaultPadding[side]) ? undefined : next;
+  const restored = !before && sides.every(side => next[side] === defaultPadding[side]) ? undefined : next;
+  // If undo would not change any numeric margin, keep whether the live padding
+  // is explicit or implicit so the frame stays anchored the same way.
+  const restoredMargins = restored ?? defaultPadding;
+  if (sides.every(side => restoredMargins[side] === saved[side])) return live;
+  return restored;
 }
 
 // A remote margin can equal the value written by an earlier group edit. Once a
