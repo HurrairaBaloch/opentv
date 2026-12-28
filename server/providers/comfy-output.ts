@@ -198,6 +198,16 @@ function couldBeImage(item: ComfyHistoryOutputItem) {
 // Video workflows can contain auxiliary files with different extensions.
 const videoSidecars = new Set(['.jsonl', '.xml', '.yaml', '.yml', '.log', '.ass', '.ssa', '.npz', '.npy', '.safetensors', '.latent']);
 
+const tensorSidecars = new Set(['.pt', '.pth', '.ckpt', '.pkl']);
+
+// torch.save writes a zip archive, or a pickle that starts with PROTO (0x80) and
+// the protocol number. Text error pages and JSON bodies do not start this way.
+function isTensorSidecar(buffer: Buffer, filename: string) {
+  if (!tensorSidecars.has(path.extname(filename).toLowerCase())) return false;
+  if (buffer.length >= 4 && buffer.toString('latin1', 0, 4) === 'PK\x03\x04') return true;
+  return buffer.length >= 2 && buffer[0] === 0x80 && buffer[1]! >= 2 && buffer[1]! <= 5;
+}
+
 // A video can start with an audio stream. Only skip an Ogg as a sidecar when
 // every logical stream starts with a known audio codec and reaches its end.
 function isAudioOnlyOgg(buf: Buffer): boolean {
@@ -760,6 +770,10 @@ export async function collectComfyOutputs(
           if (!mimeType && !/^(?:audio|image)\//.test(type)) mimeType = kind;
         }
       }
+      // A tensor or checkpoint saved next to the clips is not a video slot.
+      // Only a complete binary payload is skipped, so a failed clip that was
+      // given one of these names still blocks the batch.
+      if (!image && !mimeType && !videoLabel && isTensorSidecar(buffer, filename)) continue;
       if (mimeType) {
         if (unsupportedVideo) missingOutput ??= unsupportedVideo;
         outputs.push({ buffer, mimeType, sourceUrl });
