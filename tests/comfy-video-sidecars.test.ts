@@ -668,6 +668,7 @@ for (const engine of ['comfyui', 'freevideo']) {
         }
         // An incomplete transfer of the sidecar still blocks the batch.
         await Promise.all(paths.map((path, i) => writeFile(path, originals[i])));
+        middle[3] = 200;
         middle[6] = { cutAt: 8 };
         await assert.rejects(run());
         assert.deepEqual(await read(), originals);
