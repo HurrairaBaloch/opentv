@@ -748,6 +748,43 @@ test('redoing a resize and duplicate from default padding preserves a matching r
   assert.ok(droppedGroups(disk.groups!, [...disk.nodes, loose], [...disk.nodes, dropped], {})[0].nodeIds.includes('1'));
 });
 
+test('undoing a rename keeps whether a remote padding change is explicit or implicit', async t => {
+  for (const startExplicit of [false, true]) {
+    for (const remoteExplicit of [false, true]) {
+      if (startExplicit === remoteExplicit) continue;
+      const { useAppStore, api, canvasSaves } = await loadCanvasStore(t);
+      const baseGroup: CanvasGroup = {
+        ...left,
+        ...(startExplicit ? { padding: { top: 76, left: 72, right: 72, bottom: 48 } } : {}),
+      };
+      let disk: CanvasDocument = { ...doc, nodes: nodes.slice(0, 2), edges: [], groups: [baseGroup] };
+      api.saveCanvas = async (_: string, canvas: CanvasDocument) => (disk = structuredClone(canvas));
+      useAppStore.setState({ activeProjectId: 'p', activeCanvasId: 'a', canvases: { 'p:a': disk }, refreshCanvasMediaHealth: async () => {} });
+      const state = useAppStore.getState();
+      state.editGroups([{ ...disk.groups![0], name: 'Renamed' }]);
+      assert.ok(await canvasSaves.flushAll());
+
+      const remote = structuredClone(state.getActiveCanvas());
+      remote.updatedAt = '2099-01-01';
+      if (remoteExplicit) remote.groups![0].padding = { top: 76, left: 72, right: 72, bottom: 48 };
+      else delete remote.groups![0].padding;
+      state.handleAppEvent({ type: 'canvas:updated', projectId: 'p', canvasId: 'a', payload: { canvas: remote } });
+
+      state.undo();
+      assert.ok(await canvasSaves.flushAll());
+      assert.equal(disk.groups![0].name, 'A');
+      if (remoteExplicit) assert.deepEqual(disk.groups![0].padding, { top: 76, left: 72, right: 72, bottom: 48 });
+      else assert.equal(disk.groups![0].padding, undefined);
+
+      const before = structuredClone(disk.nodes);
+      const moved = before.map(n => n.id === '0' ? { ...n, position: { x: n.position.x + 30, y: n.position.y } } : n);
+      const next = droppedGroups(disk.groups!, before, moved, {});
+      const frame = groupFrames(next, moved, {})[0];
+      assert.equal(frame.x, remoteExplicit ? -72 : -42);
+    }
+  }
+});
+
 for (const explicit of [false, true]) {
   for (const localVertical of [true, false]) {
     test(`undoing a local ${localVertical ? 'vertical' : 'horizontal'} resize preserves a remote orthogonal resize (${explicit ? 'explicit' : 'default'} padding)`, async t => {
