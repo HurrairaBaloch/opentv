@@ -36,6 +36,11 @@ export function groupOwners(groups: CanvasDocument['groups']) {
 
 const sides = ['left', 'top', 'right', 'bottom'] as const;
 
+function samePadding(a: CanvasGroup['padding'], b: CanvasGroup['padding']) {
+  if (!a || !b) return !a && !b;
+  return sides.every(side => a[side] === b[side]);
+}
+
 // Put back each margin that nobody has changed since this command ran,
 // falling back to defaultPadding when a group had no explicit padding.
 function restorePadding(before: CanvasGroup['padding'], written: CanvasGroup['padding'], live: CanvasGroup['padding']) {
@@ -112,8 +117,17 @@ export function restoreGroupEdit(current: CanvasDocument, snapshot: CanvasHistor
     // Revert only fields that still have the value written by this command.
     if (edit && base && saved) {
       for (const key of ['name', 'color', 'padding'] as const) {
+        if (key === 'padding') {
+          // Padding objects can list the same sides in a different order.
+          if (samePadding(base.padding, saved.padding)) next.padding = group.padding;
+          // A rename or other command that never changed padding must keep the
+          // live margins, including whether those margins are explicit or implicit.
+          else if (!samePadding(group.padding, base.padding)) {
+            next.padding = restorePadding(group.padding, base.padding, saved.padding);
+          }
+          continue;
+        }
         if (JSON.stringify(base[key]) === JSON.stringify(saved[key])) Reflect.set(next, key, group[key]);
-        else if (key === 'padding') next.padding = restorePadding(group.padding, base.padding, saved.padding);
       }
     }
     return [next];
