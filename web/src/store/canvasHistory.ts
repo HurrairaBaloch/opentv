@@ -2,21 +2,6 @@ import { defaultPadding, normalizeGroups } from '../../../shared/canvas-groups.t
 import type { CanvasDocument, CanvasGroup } from '@shared/types';
 import type { CanvasHistorySnapshot } from './useAppStore';
 
-export function recoveryFields({ name, viewport, consistencyLock }: Pick<CanvasDocument, 'name' | 'viewport' | 'consistencyLock'>) {
-  return { name, viewport, consistencyLock };
-}
-
-export function historyEdit(current: CanvasDocument, snapshot: CanvasHistorySnapshot) {
-  const target = restoreGroupEdit(current, snapshot);
-  const inverse: CanvasHistorySnapshot = structuredClone(snapshot.groupEdit ? groupHistory(current, target, snapshot.groupEdit.copy) : {
-    fields: target.fields && recoveryFields(current),
-    nodes: current.nodes, edges: current.edges, groups: current.groups,
-  });
-  const { nodes, edges, groups = [], fields } = target;
-  const edit = { ...current, ...structuredClone({ ...(fields && recoveryFields(fields)), nodes, edges, groups }) };
-  return { edit, inverse };
-}
-
 // Group commands own membership, presentation and the positions they moved.
 // Keep the live graph when undoing them, even after another editor has saved.
 export function groupHistory(before: CanvasDocument, after: CanvasHistorySnapshot, copy?: boolean): CanvasHistorySnapshot {
@@ -36,15 +21,17 @@ export function groupOwners(groups: CanvasDocument['groups']) {
 
 const sides = ['left', 'top', 'right', 'bottom'] as const;
 
-// A member copy fills reserved space, so it changes margins without resizing
-// the frame. Put back each margin that nobody has changed since.
+// Put back each margin that nobody has changed since this command ran,
+// falling back to defaultPadding when a group had no explicit padding.
 function restorePadding(before: CanvasGroup['padding'], written: CanvasGroup['padding'], live: CanvasGroup['padding']) {
-  if (!before || !written || !live) return live;
-  const next = { ...live };
+  const prev = before ?? defaultPadding;
+  const base = written ?? defaultPadding;
+  const saved = live ?? defaultPadding;
+  const next = { ...saved };
   for (const side of sides) {
-    if (live[side] === written[side]) next[side] = before[side];
+    if (saved[side] === base[side]) next[side] = prev[side];
   }
-  return next;
+  return !before && sides.every(side => next[side] === defaultPadding[side]) ? undefined : next;
 }
 
 // A remote margin can equal the value written by an earlier group edit. Once a
@@ -54,10 +41,11 @@ export function remainingHistory(current: CanvasDocument, snapshot: CanvasHistor
   const live = new Map(current.groups?.map(g => [g.id, g.padding]));
   const resized = new Map<string, Partial<NonNullable<CanvasGroup['padding']>>>();
   for (const { id, padding } of snapshot.groupEdit.groups) {
-    const saved = live.get(id);
-    if (!saved || !padding) continue;
+    if (!live.has(id)) continue;
+    const saved = live.get(id) ?? defaultPadding;
+    const written = padding ?? defaultPadding;
     for (const side of sides) {
-      if (saved[side] !== padding[side]) resized.set(id, { ...resized.get(id), [side]: saved[side] });
+      if (saved[side] !== written[side]) resized.set(id, { ...resized.get(id), [side]: saved[side] });
     }
   }
   if (!resized.size) return rest;
@@ -110,7 +98,7 @@ export function restoreGroupEdit(current: CanvasDocument, snapshot: CanvasHistor
     if (edit && base && saved) {
       for (const key of ['name', 'color', 'padding'] as const) {
         if (JSON.stringify(base[key]) === JSON.stringify(saved[key])) Reflect.set(next, key, group[key]);
-        else if (key === 'padding' && edit.copy) next.padding = restorePadding(group.padding, base.padding, saved.padding);
+        else if (key === 'padding') next.padding = restorePadding(group.padding, base.padding, saved.padding);
       }
     }
     return [next];
